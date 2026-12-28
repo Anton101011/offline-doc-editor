@@ -32,17 +32,23 @@ const table = '<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="8" w:sp
   + ['姓名', '身份证号'].map((a, i) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${para(a)}</w:tc><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${para('单元格' + i)}</w:tc></w:tr>`).join('') + '</w:tbl>';
 
 /** pages: number of pages; breaks: 'hard' | 'rendered'; pageBreakMarks=false makes one long flowing document of about 3 A4 pages. */
-export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true, breaks = 'hard', emptyLines = 0} = {}) {
+const BR = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+/** breaks: 'hard' (pageBreakBefore) | 'rendered' (cached marker only) | 'br' (Ctrl+Enter: a paragraph holding only <w:br w:type="page"/>).
+ *  tableAfterBreak: append a page break and a page holding only a table. links: add a javascript: and an https hyperlink.
+ *  pgSize: [w, h] in twentieths of a point (default A4). */
+export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true, breaks = 'hard', emptyLines = 0, tableAfterBreak = false, links = false, pgSize = [11906, 16838]} = {}) {
   let body = emptyLines ? para('空行之前') + '<w:p/>'.repeat(emptyLines) + para('空行之后') : '';
-  if (pageBreakMarks) for (let n = 1; n <= pages; n++) for (let k = 1; k <= 3; k++) body += para(`第${n}页 第${k}段`, n > 1 && k === 1 ? breaks : '');
+  if (links) body += '<w:p><w:hyperlink r:id="rIdL1"><w:r><w:t>危险链接</w:t></w:r></w:hyperlink></w:p><w:p><w:hyperlink r:id="rIdL2"><w:r><w:t>官网链接</w:t></w:r></w:hyperlink></w:p>';
+  if (pageBreakMarks) for (let n = 1; n <= pages; n++) { if (n > 1 && breaks === 'br') body += BR; for (let k = 1; k <= 3; k++) body += para(`第${n}页 第${k}段`, n > 1 && k === 1 && breaks !== 'br' ? breaks : ''); }
   else for (let i = 1; i <= 100; i++) body += exact(`长文档 第${i}行`);
+  if (tableAfterBreak) body += BR + table;
   if (withTable) body += table;
   if (image) body += imagePara;
-  body += '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>';
+  body += `<w:sectPr><w:pgSz w:w="${pgSize[0]}" w:h="${pgSize[1]}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`;
   const zip = new JSZip();
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + (image ? '<Default Extension="png" ContentType="image/png"/>' : '') + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + (image ? '<Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>' : '') + '</Relationships>');
+  zip.file('word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + (image ? '<Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>' : '') + (links ? '<Relationship Id="rIdL1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="javascript:window.__pwn=1" TargetMode="External"/><Relationship Id="rIdL2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/>' : '') + '</Relationships>');
   if (image) zip.file('word/media/image1.png', solidPng(40, 40, [220, 30, 30]));
   zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}</w:body></w:document>`);
   return zip.generateAsync({type: 'nodebuffer'});

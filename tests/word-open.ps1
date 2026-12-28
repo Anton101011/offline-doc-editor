@@ -11,8 +11,10 @@ try {
   $doc = $word.Documents.Open($full, $false, $true, $false, '', '', $false, '', '', 0, 0, $false, $false, 0, $true)
   $shapes = $doc.Shapes.Count
   $pages = $doc.ComputeStatistics(2)
+  # page each floating shape is anchored on (wdActiveEndPageNumber = 3), in document order
+  $anchors = @(foreach ($s in $doc.Shapes) { $s.Anchor.Information(3) }) -join ','
   $doc.Close([ref]0)
-  Write-Output "OK shapes=$shapes pages=$pages"
+  Write-Output "OK shapes=$shapes pages=$pages anchors=$anchors"
   exit 0
 } catch {
   Write-Output "FAIL $($_.Exception.Message)"
