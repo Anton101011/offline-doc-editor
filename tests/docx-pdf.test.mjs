@@ -48,3 +48,16 @@ test('没有分页标记的长文档转成多页', async ({page}) => {
   expect(await pdfPageCount(d.buffer)).toBe(3);
   await expect(page.locator('#pageAll')).toHaveText('/ 3');
 });
+
+test('存为 PDF：文字的位置和屏幕上一样（签名不会错位）', async ({page}) => {
+  await openDocx(page, {pages: 1, emptyLines: 12}, 1);
+  const {screen, raster} = await page.evaluate(async () => {
+    const p = D.pages[0], blob = await rasterSegment(D, docxSegments(D)[0], 96), bm = await createImageBitmap(blob), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+    const px = g.getImageData(0, 0, bm.width, bm.height).data, dark = y => { for (let x = 0; x < bm.width; x++) if (px[(y * bm.width + x) * 4] < 100) return true; return false; };
+    let y = bm.height - 1; while (y > 0 && !dark(y)) y--; while (y > 0 && dark(y - 1)) y--; // 最后一行字的顶部
+    const last = p.paras.at(-1), q = p.node.querySelector(`span[id$="_${last.n}"]`).closest('p'), lh = parseFloat(getComputedStyle(q.querySelector('span:not([id])') || q).lineHeight) || 20;
+    return {screen: [last.top / .75, last.top / .75 + lh], raster: y};
+  });
+  expect(raster).toBeGreaterThanOrEqual(screen[0] - 2);
+  expect(raster).toBeLessThanOrEqual(screen[1]);
+});

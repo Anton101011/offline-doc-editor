@@ -126,7 +126,7 @@ async function paint(e, thumb) {
 }
 const textNodes = n => { const out = [], w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); while (w.nextNode()) out.push(w.currentNode); return out; };
 function paintHtml(e, p, thumb) { // Word 页：直接放 docx-preview 生成的 HTML，按比例缩放
-  if (e.html) return; const w = el('div', 'docxPage'); w.style.width = p.w / .75 + 'px'; w.style.height = p.h / .75 + 'px'; w.append(thumb ? p.node.cloneNode(true) : p.node); e.html = w; e.sheet.prepend(w);
+  if (e.html) return; const w = el('div', 'docxPage'); w.style.cssText = DOCX_BASE; w.style.width = p.w / .75 + 'px'; w.style.height = p.h / .75 + 'px'; w.append(thumb ? p.node.cloneNode(true) : p.node); e.html = w; e.sheet.prepend(w);
   if (!thumb) { e.text = {div: p.node, textDivs: textNodes(p.node).map(firstChild => ({firstChild}))}; paintFind(); }
 }
 async function paintLayers(e, p, gen) {

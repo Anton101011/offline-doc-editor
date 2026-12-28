@@ -28,9 +28,11 @@ async function taggedCopy(bytes, tag) {
 // 文档里的链接：只留站内跳转和 http/https/mailto（新窗口打开），其余（javascript: 等）一律去掉
 function safeLinks(root) { for (const a of root.querySelectorAll('a[href]')) { const h = a.getAttribute('href').trim(); if (h.startsWith('#')) continue; if (/^(https?|mailto):/i.test(h)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } else a.removeAttribute('href'); } }
 
+// Word 页面的基础字体：屏幕、测量、导出 PDF 三处用同一套，免得界面样式（13px/1.5 行高）漏进来，导致导出后文字和标注错位
+const DOCX_BASE = 'font:400 16px/normal "Times New Roman",serif;font-feature-settings:normal;letter-spacing:normal;color:#000';
 async function openDocx(bytes) {
   const tag = `_ode${++docxSeq}`, cls = `dx${docxSeq}`, {bytes: tagged, paraCount, starts, cells} = await taggedCopy(bytes, tag);
-  const host = el('div'), styleHost = el('div'); host.style.cssText = 'position:fixed;left:-99999px;top:0'; document.body.append(host);
+  const host = el('div'), styleHost = el('div'); host.style.cssText = 'position:fixed;left:-99999px;top:0;' + DOCX_BASE; document.body.append(host);
   try {
     await docx.renderAsync(tagged, host, styleHost, {className: cls, inWrapper: false, ignoreLastRenderedPageBreak: false, breakPages: true, experimental: true, useBase64URL: true});
     const style = [...styleHost.querySelectorAll('style')].map(s => s.textContent).join('\n'), styleEl = el('style'); styleEl.textContent = style; document.head.append(styleEl);
@@ -117,7 +119,7 @@ function docxSegments(d) {
 // 用 SVG foreignObject 把 docx-preview 的 HTML 画到 canvas 上。图片已是 base64，不会污染 canvas。
 async function rasterSegment(d, seg, dpi = 200) {
   const s = dpi / 96, w = seg.p.w / .75, h = seg.h / .75, box = document.createElement('div');
-  box.setAttribute('style', `width:${w}px;height:${h}px;overflow:hidden;background:#fff;transform:scale(${s});transform-origin:0 0`);
+  box.setAttribute('style', `${DOCX_BASE};width:${w}px;height:${h}px;overflow:hidden;background:#fff;transform:scale(${s});transform-origin:0 0`);
   const inner = document.createElement('div'); inner.setAttribute('style', `position:relative;top:${-seg.top / .75}px`); const st = document.createElement('style'); st.textContent = d.docx.style;
   const node = seg.p.node.cloneNode(true); node.style.margin = '0'; node.style.boxShadow = 'none'; inner.append(node); box.append(st, inner);
   const html = new XMLSerializer().serializeToString(box), W = Math.ceil(w * s), H = Math.ceil(h * s);
