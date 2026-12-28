@@ -87,3 +87,16 @@ test('一打开就在图上拖：直接框出新的裁剪范围', async ({page})
   const after = await item(page);
   expect([after.iw, after.ih]).toEqual([60, 50]);
 });
+
+test('画好框按回车：等于点确定', async ({page}) => {
+  await withImage(page);
+  const n = await page.evaluate(() => D.undo.length);
+  await page.locator('#itembar [data-i=crop]').click();
+  const img = await page.locator('#cropImg').boundingBox();
+  await page.mouse.move(img.x + 20, img.y + 10); await page.mouse.down();
+  await page.mouse.move(img.x + 80, img.y + 60, {steps: 5}); await page.mouse.up();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#dCrop')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => D.undo.length)).toBe(n + 1);
+  expect([(await item(page)).iw, (await item(page)).ih]).toEqual([60, 50]);
+});

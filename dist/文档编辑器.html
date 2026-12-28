@@ -2135,7 +2135,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 <dialog id="dSign"><h3>手写签名</h3><canvas id="pad" width="960" height="360" style="width:480px;height:180px"></canvas>
   <div class="act"><button id="sLast">用上次的签名</button><button id="sClear">清空</button><button id="sNo">取消</button><button id="sOk" class="primary">放到页面</button></div></dialog>
 <dialog id="dCrop"><h3>裁剪图片</h3><div id="cropBox"><img id="cropImg" alt=""><div id="cropRect"><i class="nw"></i><i class="ne"></i><i class="sw"></i><i class="se"></i></div></div>
-  <div class="act"><button id="cReset">还原</button><button id="cNo">取消</button><button id="cOk" class="primary">确定</button></div></dialog>
+  <div class="act"><button id="cReset">还原</button><button id="cNo">取消</button><button id="cOk" class="primary" autofocus>确定</button></div></dialog>
 <div id="toast" role="status" hidden></div><div id="print"></div>
 <input id="file" type="file" multiple hidden>
 <script>!function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"function"==typeof define&&define.amd?define(["exports"],e):e((t=t||self).PDFLib={})}(this,(function(t){"use strict";
