@@ -1,0 +1,23 @@
+{
+  "name": "offline-doc-editor",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "python build.py && playwright test",
+    "build": "python build.py"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "docx-preview": "^0.4.1",
+    "jszip": "^3.10.2",
+    "pdf-lib": "^1.17.1"
+  }
+}
