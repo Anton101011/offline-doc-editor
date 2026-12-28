@@ -91,3 +91,35 @@ async function saveDocx(d) {
   zip.file('word/document.xml', ser(xml)); zip.file(RELS, ser(rels)); zip.file('[Content_Types].xml', ser(ct));
   return zip.generateAsync({type: 'uint8array', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
 }
+
+/* ---------- Word → PDF（图片版） ---------- */
+// 每个 Word 页切成若干段：正常页就是一段；没有分页标记的长页按 A4 比例切开。top/h 是 pt。
+function docxSegments(d) {
+  const out = [];
+  d.pages.forEach((p, pi) => { const H = p.w * 297 / 210, n = p.h > H + 1 ? Math.ceil(p.h / H - .01) : 1, h = n > 1 ? H : p.h; for (let i = 0; i < n; i++) out.push({p, pi, top: i * h, h}); });
+  return out;
+}
+// 用 SVG foreignObject 把 docx-preview 的 HTML 画到 canvas 上。图片已是 base64，不会污染 canvas。
+async function rasterSegment(d, seg, dpi = 200) {
+  const s = dpi / 96, w = seg.p.w / .75, h = seg.h / .75, box = document.createElement('div');
+  box.setAttribute('style', `width:${w}px;height:${h}px;overflow:hidden;background:#fff;transform:scale(${s});transform-origin:0 0`);
+  const inner = document.createElement('div'); inner.setAttribute('style', `position:relative;top:${-seg.top / .75}px`); const st = document.createElement('style'); st.textContent = d.docx.style;
+  const node = seg.p.node.cloneNode(true); node.style.margin = '0'; node.style.boxShadow = 'none'; inner.append(node); box.append(st, inner);
+  const html = new XMLSerializer().serializeToString(box), W = Math.ceil(w * s), H = Math.ceil(h * s);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="100%" height="100%">${html}</foreignObject></svg>`;
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await img.decode();
+  const c = el('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0);
+  const blob = await toBlob(c, 'image/jpeg', .92); c.width = 0; return blob;
+}
+async function docxToPdf(d) {
+  const out = await L.PDFDocument.create();
+  for (const seg of docxSegments(d)) { const jpg = await out.embedJpg(await (await rasterSegment(d, seg)).arrayBuffer()); out.addPage([seg.p.w, seg.h]).drawImage(jpg, {x: 0, y: 0, width: seg.p.w, height: seg.h}); }
+  return out.save();
+}
+// 生成图片版 PDF，并把标注按段分到对应页上（跨切线的放在它顶部所在的那页）
+async function docxAsPdfDoc(d) {
+  const segs = docxSegments(d), src = await openSource(await docxToPdf(d));
+  src.pages.forEach((q, j) => { const s = segs[j]; const first = !s.top, last = segs[j + 1]?.p !== s.p; q.items = s.p.items.filter(it => (first || it.y >= s.top) && (last || it.y < s.top + s.h)).map(it => ({...it, id: uid++, y: it.y - s.top})); });
+  return {name: d.name.replace(/\.[^.]+$/, '') + '.pdf', base: src, pages: src.pages, srcs: [src]};
+}
+async function convertToPdf(d) { const t = await docxAsPdfDoc(d); addDoc(t.name, 0, t.base); D.dirty = true; }
