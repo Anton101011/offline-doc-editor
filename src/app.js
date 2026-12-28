@@ -469,6 +469,19 @@ $('sClear').onclick = clearPad; $('sNo').onclick = () => $('dSign').close();
 $('sLast').onclick = () => { $('dSign').close(); addImage(new File([b64(localStorage.sign.split(',')[1])], 's.png', {type: 'image/png'}), null, .3); };
 $('sOk').onclick = async () => { if (!inked) return toast('请先写签名'); const d = pg2.getImageData(0, 0, pad.width, pad.height).data; let a = 1e9, b = 1e9, c = 0, f = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) { const x = (i >> 2) % pad.width, y = (i >> 2) / pad.width | 0; a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); f = Math.max(f, y); } if (c < a) return toast('请先写签名'); const o = el('canvas'); o.width = c - a + 1; o.height = f - b + 1; o.getContext('2d').drawImage(pad, -a, -b); try { localStorage.sign = o.toDataURL(); } catch {} $('dSign').close(); addImage(new File([await toBlob(o)], 's.png', {type: 'image/png'}), null, .3); };
 
+/* ---------- 日期 ---------- */
+const DATE_FMTS = ['YYYY年M月D日', 'YYYY-MM-DD', 'YYYY/MM/DD', 'DD/MM/YYYY'];
+function formatDate(d, fmt) { const two = n => String(n).padStart(2, '0'), y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate(); return {'YYYY年M月D日': `${y}年${m}月${day}日`, 'YYYY-MM-DD': `${y}-${two(m)}-${two(day)}`, 'YYYY/MM/DD': `${y}/${two(m)}/${two(day)}`, 'DD/MM/YYYY': `${two(day)}/${two(m)}/${y}`}[fmt]; }
+const dateFmt = () => { let f; try { f = localStorage.dateFmt; } catch {} return DATE_FMTS.includes(f) ? f : DATE_FMTS[0]; };
+function addDate() {
+  if (!D || locked()) return; const [p, x, y] = target(null), it = {id: uid++, t: 'txt', text: formatDate(new Date(), dateFmt()), size: 14, color: $('color').value, a: (360 - p.rot) % 360}; measure(it);
+  it.x = clamp(x - it.w / 2, 0, Math.max(0, p.w - it.w)); it.y = clamp(y - it.h / 2, 0, Math.max(0, p.h - it.h)); mutate(() => { p.items.push(it); sel = it.id; });
+}
+function drawDateMenu() { const now = new Date(); $('mDate').querySelector('div').replaceChildren(...DATE_FMTS.map(f => { const b = el('button', f === dateFmt() ? 'on' : ''); b.dataset.f = f; b.textContent = formatDate(now, f); return b; })); }
+$('bDate').onclick = addDate;
+$('mDate').ontoggle = () => $('mDate').open && drawDateMenu();
+$('mDate').onclick = e => { const f = e.target.dataset.f; if (!f) return; try { localStorage.dateFmt = f; } catch {} $('mDate').open = false; toast('日期格式：' + formatDate(new Date(), f)); };
+
 /* ---------- 按钮、快捷键、拖放 ---------- */
 function pick(accept, fn) { const f = $('file'); f.accept = accept; f.value = ''; f.onchange = () => f.files.length && fn([...f.files]); f.click(); }
 const open = () => pick('.pdf,image/*', openFiles);
