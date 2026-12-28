@@ -241,12 +241,13 @@ function showSel() { $$('#pages .it.sel').forEach(e => e.classList.remove('sel')
 function choose(id) { sel = id; showSel(); }
 function placeItembar() {
   const it = sel && selItem(), e = it && domOf(sel), b = $('itembar'); b.hidden = !e || tool !== 'select' || !!e.querySelector('[contenteditable]'); if (b.hidden) return;
-  b.querySelector('[data-i=rot]').hidden = !isBox(it); b.querySelector('[data-i=edit]').hidden = it.t !== 'txt'; b.querySelector('[data-i=dup]').hidden = isFlat(it);
+  b.querySelector('[data-i=rot]').hidden = !isBox(it); b.querySelector('[data-i=crop]').hidden = it.t !== 'img' || !!it.bg; b.querySelector('[data-i=edit]').hidden = it.t !== 'txt'; b.querySelector('[data-i=dup]').hidden = isFlat(it);
   const r = e.getBoundingClientRect(), top = main.getBoundingClientRect().top; b.style.left = clamp(r.left + r.width / 2 - b.offsetWidth / 2, 4, innerWidth - b.offsetWidth - 4) + 'px'; b.style.top = clamp(r.bottom + 12, top + 4, innerHeight - 44) + 'px';
 }
 $('itembar').onclick = e => {
   const act = e.target.dataset.i, it = selItem(); if (!act || !it) return;
   if (act === 'edit') return editText(it);
+  if (act === 'crop') return cropItem(it);
   mutate(() => { const p = pageOf(it);
     if (act === 'del') { p.items = p.items.filter(i => i.id !== it.id); sel = null; }
     if (act === 'dup') { const n = {...it, id: uid++, x: clamp(it.x + 12, 0, Math.max(0, p.w - it.w)), y: clamp(it.y + 12, 0, Math.max(0, p.h - it.h))}; p.items.push(n); sel = n.id; }
@@ -267,6 +268,36 @@ async function addImage(file, at, frac = .4) {
   const [p, x, y] = target(at), a = (360 - p.rot) % 360, s = Math.min(visW(p) * frac / im.w, visH(p) * frac / im.h, .75); let w = im.w * s, h = im.h * s; if (a % 180) [w, h] = [h, w];
   mutate(() => { const it = {id: uid++, t: 'img', im, a, w, h, x: clamp(x - w / 2, 0, p.w - w), y: clamp(y - h / 2, 0, p.h - h)}; p.items.push(it); sel = it.id; });
 }
+/* 图片裁剪：在弹窗里按图片本来的方向选框，确定后只保留框内像素（裁掉的部分不进保存的文件） */
+async function cropImage(im, [x, y, w, h]) {
+  const img = new Image(); img.src = im.url; await img.decode(); const c = el('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, x, y, w, h, 0, 0, w, h);
+  const blob = await toBlob(c, im.jpg ? 'image/jpeg' : 'image/png', .95); c.width = 0;
+  return {url: URL.createObjectURL(blob), w, h, jpg: im.jpg, data: await blob.arrayBuffer()};
+}
+function cropBox(it, im, [x, y, w, h]) { // 裁剪后标注的框：留下部分的中心和每 pt 像素比例不变，按旋转角度换算
+  const [iw, ih] = it.a % 180 ? [it.h, it.w] : [it.w, it.h], kx = iw / im.w, ky = ih / im.h, dx = (x + w / 2 - im.w / 2) * kx, dy = (y + h / 2 - im.h / 2) * ky;
+  const [rx, ry] = {0: [dx, dy], 90: [-dy, dx], 180: [-dx, -dy], 270: [dy, -dx]}[it.a], nw = w * kx, nh = h * ky, [bw, bh] = it.a % 180 ? [nh, nw] : [nw, nh];
+  return {x: it.x + it.w / 2 + rx - bw / 2, y: it.y + it.h / 2 + ry - bh / 2, w: bw, h: bh};
+}
+let crop;
+const drawCrop = () => Object.assign($('cropRect').style, {left: crop.x + 'px', top: crop.y + 'px', width: crop.w + 'px', height: crop.h + 'px'});
+async function cropItem(it) {
+  if (locked()) return; const img = $('cropImg'); img.src = it.im.url; await img.decode(); const done = ask('dCrop');
+  crop = {x: 0, y: 0, w: img.clientWidth, h: img.clientHeight, W: img.clientWidth, H: img.clientHeight}; drawCrop();
+  if (!await done) return; const kx = it.im.w / crop.W, ky = it.im.h / crop.H, x = clamp(Math.round(crop.x * kx), 0, it.im.w - 1), y = clamp(Math.round(crop.y * ky), 0, it.im.h - 1);
+  const r = [x, y, clamp(Math.round(crop.w * kx), 1, it.im.w - x), clamp(Math.round(crop.h * ky), 1, it.im.h - y)]; if (r[2] === it.im.w && r[3] === it.im.h) return;
+  const im = await cropImage(it.im, r), box = cropBox(it, it.im, r); mutate(() => Object.assign(selById(it.id), {im, ...box}));
+}
+$('cropBox').onpointerdown = e => {
+  e.preventDefault(); const B = $('cropBox').getBoundingClientRect(), at = v => [clamp(v.clientX - B.left, 0, crop.W), clamp(v.clientY - B.top, 0, crop.H)], [sx, sy] = at(e), o = {...crop};
+  const full = o.w >= crop.W - 1 && o.h >= crop.H - 1, h = e.target.tagName === 'I' ? e.target.className : e.target.id === 'cropRect' && !full ? 'move' : 'new'; // 拖角改大小、拖框内移动、在框外（或框还是整张图时）拖出新框
+  const gx = h.length === 2 ? (h.includes('w') ? o.x : o.x + o.w) - sx : 0, gy = h.length === 2 ? (h.includes('n') ? o.y : o.y + o.h) - sy : 0; // 按住角时鼠标和角的距离，拖动时保持不变
+  drag(v => { const [mx, my] = at(v).map((n, i) => clamp(n + (i ? gy : gx), 0, i ? crop.H : crop.W));
+    if (h === 'move') { crop.x = clamp(o.x + mx - sx, 0, crop.W - o.w); crop.y = clamp(o.y + my - sy, 0, crop.H - o.h); }
+    else { const ax = h === 'new' ? sx : h.includes('w') ? o.x + o.w : o.x, ay = h === 'new' ? sy : h.includes('n') ? o.y + o.h : o.y; crop.x = Math.min(ax, mx); crop.y = Math.min(ay, my); crop.w = Math.min(Math.max(8, Math.abs(mx - ax)), crop.W - crop.x); crop.h = Math.min(Math.max(8, Math.abs(my - ay)), crop.H - crop.y); }
+    drawCrop(); }, () => {});
+};
+$('cOk').onclick = () => $('dCrop').close('ok'); $('cNo').onclick = () => $('dCrop').close(); $('cReset').onclick = () => { Object.assign(crop, {x: 0, y: 0, w: crop.W, h: crop.H}); drawCrop(); };
 /* 文字 */
 function editText(it, fresh) {
   const n = domOf(it.id).querySelector('.txt'), before = snap(); n.style.width = n.style.height = 'auto'; n.contentEditable = 'plaintext-only'; n.style.userSelect = 'text'; n.style.cursor = 'text'; n.focus(); getSelection().selectAllChildren(n); $('itembar').hidden = true;

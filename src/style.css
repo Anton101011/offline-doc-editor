@@ -66,6 +66,11 @@ i.nw{left:-6px;top:-6px;cursor:nwse-resize}i.ne{right:-6px;top:-6px;cursor:nesw-
 dialog{color:inherit;background:#191a1b;border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:20px;min-width:360px}
 dialog::backdrop{background:rgba(0,0,0,.6)}
 dialog h3{margin:0 0 14px;font-size:15px}dialog label{display:block;margin:10px 0;color:#d0d6e0}dialog input[type=text]{width:100%;margin-top:4px}
+#cropBox{position:relative;display:block;width:max-content;margin:0 auto;overflow:hidden;user-select:none;touch-action:none;cursor:crosshair;line-height:0}
+#cropImg{display:block;max-width:min(720px,80vw);max-height:65vh;pointer-events:none}
+#cropRect{position:absolute;outline:1.5px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.55);cursor:move}
+#cropRect i{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #5e6ad2;border-radius:3px}
+#cropRect .nw{left:0;top:0;cursor:nwse-resize}#cropRect .ne{right:0;top:0;cursor:nesw-resize}#cropRect .sw{left:0;bottom:0;cursor:nesw-resize}#cropRect .se{right:0;bottom:0;cursor:nwse-resize}
 dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 #pad{display:block;background:#fff;border-radius:8px;touch-action:none;cursor:crosshair}
 #print{display:none}
