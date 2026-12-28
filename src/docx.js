@@ -14,18 +14,19 @@ function startsNewPage(p) { for (const e of p.getElementsByTagName('*')) { if (e
 
 // 文字对齐网格（中文 Word 常见，一格通常 15.6pt）。每段返回 {pitch: 所在节的行网格 pt（0=没有）, rule, line, snap}；
 // 行距按 段落 → 样式链 → 默认 的顺序取第一个写了的值。
-function gridRules(xml, styles, paras) {
-  const kid = (e, name) => e && [...e.children].find(c => c.localName === name), at = (e, a) => e?.getAttributeNS(W_NS, a) || null;
+const kid = (e, name) => e && [...e.children].find(c => c.localName === name), at = (e, a) => e?.getAttributeNS(W_NS, a) || null;
+// 段落用到的样式，从近到远：段落样式（没写就是默认段落样式）→ basedOn …
+function styleChain(styles) {
   const byId = new Map([...(styles?.getElementsByTagNameNS(W_NS, 'style') || [])].map(e => [at(e, 'styleId'), e]));
   const normal = [...byId.values()].find(e => at(e, 'type') === 'paragraph' && ['1', 'true'].includes(at(e, 'default')));
-  const defPPr = kid(kid(kid(styles?.documentElement, 'docDefaults'), 'pPrDefault'), 'pPr');
+  return p => { const out = [], id = at(kid(kid(p, 'pPr'), 'pStyle'), 'val'); for (let st = id ? byId.get(id) : normal, i = 0; st && i < 20; i++) { out.push(st); st = byId.get(at(kid(st, 'basedOn'), 'val')); } return out; };
+}
+function gridRules(xml, styles, paras) {
+  const chainOf = styleChain(styles), defPPr = kid(kid(kid(styles?.documentElement, 'docDefaults'), 'pPrDefault'), 'pPr');
   const sects = [...xml.getElementsByTagNameNS(W_NS, 'sectPr')].filter(e => ['pPr', 'body'].includes(e.parentElement.localName));
   const pitchOf = sp => { const g = kid(sp, 'docGrid'); return ['lines', 'linesAndChars', 'snapToChars'].includes(at(g, 'type')) ? (+at(g, 'linePitch') || 0) / 20 : 0; };
   return paras.map(p => {
-    const sp = sects.find(e => p.contains(e) || p.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING), chain = [kid(p, 'pPr')];
-    let st = at(kid(kid(p, 'pPr'), 'pStyle'), 'val') ? byId.get(at(kid(kid(p, 'pPr'), 'pStyle'), 'val')) : normal;
-    for (let i = 0; st && i < 20; i++) { chain.push(kid(st, 'pPr')); st = byId.get(at(kid(st, 'basedOn'), 'val')); }
-    chain.push(defPPr);
+    const sp = sects.find(e => p.contains(e) || p.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING), chain = [kid(p, 'pPr'), ...chainOf(p).map(st => kid(st, 'pPr')), defPPr];
     const first = (name, a) => { for (const pp of chain) { const v = at(kid(pp, name), a); if (v != null) return v; } return null; };
     return {pitch: pitchOf(sp), rule: first('spacing', 'lineRule') || 'auto', line: +(first('spacing', 'line') || 240), snap: !['0', 'false', 'off'].includes(first('snapToGrid', 'val'))};
   });
@@ -41,17 +42,40 @@ function snapToGrid(p, g) {
   p.style.fontSize = f + 'pt'; p.style.lineHeight = L + 'pt';
 }
 
+// 只改显示用的副本，让字体和 Word 一样：
+// 1. 没写段落样式的段落补上默认段落样式：docx-preview 只把默认样式的字体给段落本身、不给里面的文字，文字会退回文档默认字体（字宽不同、折行就不同）。
+// 2. 写了 hint=eastAsia 的文字里，空格用中文字体（Word 这样排：四号宋体的空格 7pt，Times 只有 3.5pt）。
+async function fixFonts(zip, xml, styles, paras) {
+  // 主题里的中文字体：ea 常常是空的，这时 Word 用简体中文（Hans）那一项
+  const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main', th = await zip.file('word/theme/theme1.xml')?.async('string'), themeEa = {};
+  if (th) { const t = new DOMParser().parseFromString(th, 'application/xml'); for (const k of ['minor', 'major']) { const f = t.getElementsByTagNameNS(A_NS, k + 'Font')[0]; if (f) themeEa[k + 'EastAsia'] = f.getElementsByTagNameNS(A_NS, 'ea')[0]?.getAttribute('typeface') || [...f.getElementsByTagNameNS(A_NS, 'font')].find(e => e.getAttribute('script') === 'Hans')?.getAttribute('typeface') || ''; } }
+  const normal = [...(styles?.getElementsByTagNameNS(W_NS, 'style') || [])].find(e => at(e, 'type') === 'paragraph' && ['1', 'true'].includes(at(e, 'default')));
+  if (normal) for (const p of paras) if (!at(kid(kid(p, 'pPr'), 'pStyle'), 'val')) {
+    let pPr = kid(p, 'pPr'); if (!pPr) { pPr = xml.createElementNS(W_NS, 'w:pPr'); p.prepend(pPr); }
+    const ps = kid(pPr, 'pStyle') || pPr.insertBefore(xml.createElementNS(W_NS, 'w:pStyle'), pPr.firstChild); ps.setAttributeNS(W_NS, 'w:val', at(normal, 'styleId'));
+  }
+  const chainOf = styleChain(styles), defR = kid(kid(kid(styles?.documentElement, 'docDefaults'), 'rPrDefault'), 'rPr');
+  for (const p of paras) for (const r of [...p.getElementsByTagNameNS(W_NS, 'r')]) {
+    const rPr = kid(r, 'rPr'), rf = kid(rPr, 'rFonts'), ts = [...r.children].filter(c => c !== rPr);
+    if (at(rf, 'hint') !== 'eastAsia' || !ts.length || ts.some(c => c.localName !== 't')) continue;
+    const text = ts.map(t => t.textContent).join(''), parts = text.split(/( +)/).filter(Boolean); if (!/ /.test(text)) continue;
+    // 中文字体：最近一处写的 eastAsia（主题字体按主题换成具体字体名）
+    const ea = [rPr, ...chainOf(p).map(st => kid(st, 'rPr')), defR].map(e => kid(e, 'rFonts')).map(f => themeEa[at(f, 'eastAsiaTheme')] || at(f, 'eastAsia')).find(Boolean); if (!ea) continue;
+    r.replaceWith(...parts.map(t => { const n = xml.createElementNS(W_NS, 'w:r'), np = rPr.cloneNode(true), e = xml.createElementNS(W_NS, 'w:t'); if (t[0] === ' ') { const f = kid(np, 'rFonts'); for (const a of ['asciiTheme', 'hAnsiTheme']) f.removeAttributeNS(W_NS, a); f.setAttributeNS(W_NS, 'w:ascii', ea); f.setAttributeNS(W_NS, 'w:hAnsi', ea); } e.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); e.textContent = t; n.append(np, e); return n; }));
+  }
+}
+
 // Copy of the docx where every paragraph (see bodyParas) starts with a bookmark "<tag>_<n>".
 // docx-preview renders a bookmark as <span id=name>, which tells us where paragraph n landed on screen.
 async function taggedCopy(bytes, tag) {
-  const {zip, xml} = await loadDocx(bytes), paras = bodyParas(xml);
+  const {zip, xml} = await loadDocx(bytes), paras = bodyParas(xml), stylesXml = await zip.file('word/styles.xml')?.async('string'), styles = stylesXml && new DOMParser().parseFromString(stylesXml, 'application/xml');
+  const grid = gridRules(xml, styles, paras); await fixFonts(zip, xml, styles, paras);
   paras.forEach((p, n) => {
     // 空段落：docx-preview 几乎不给高度，Word 会留一行。补一个零宽字符（用段落标记的字号），只影响预览。
     if (![...p.getElementsByTagName('*')].some(e => (e.localName === 't' && e.textContent) || ['drawing', 'pict', 'object', 'br', 'tab', 'sym', 'lastRenderedPageBreak'].includes(e.localName))) { const r = xml.createElementNS(W_NS, 'w:r'), mark = [...p.children].find(c => c.localName === 'pPr')?.getElementsByTagNameNS(W_NS, 'rPr')[0], t = xml.createElementNS(W_NS, 'w:t'); if (mark) r.append(mark.cloneNode(true)); t.textContent = '​'; r.append(t); p.append(r); }
     const b = xml.createElementNS(W_NS, 'w:bookmarkStart'); b.setAttributeNS(W_NS, 'w:id', String(900000 + n)); b.setAttributeNS(W_NS, 'w:name', `${tag}_${n}`); const pPr = [...p.children].find(c => c.localName === 'pPr'); p.insertBefore(b, pPr ? pPr.nextSibling : p.firstChild); });
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xml));
   const pick = f => new Set(paras.flatMap((p, n) => f(p) ? [n] : []));
-  const stylesXml = await zip.file('word/styles.xml')?.async('string'), grid = gridRules(xml, stylesXml && new DOMParser().parseFromString(stylesXml, 'application/xml'), paras);
   return {bytes: await zip.generateAsync({type: 'uint8array'}), paraCount: paras.length, starts: pick(startsNewPage), cells: pick(p => inCell(p, xml)), grid};
 }
 
@@ -107,9 +131,10 @@ async function itemPng(it) {
 }
 const loadBitmap = async url => { const i = new Image(); i.src = url; await i.decode(); return i; };
 
-/* 锚点：标注所在页上、在它上方最近的正文段落；没有就用本页第一段；本页没有段落就往前找。dy 是相对段落顶部的纵向偏移（pt）。 */
-function anchorFor(pages, pi, y) {
-  const p = pages[pi], q = p.paras.filter(q => q.top <= y).at(-1) || p.paras[0];
+/* 锚点：标注竖直中心所在的正文段落（中心上方最近的一段）；没有就用本页第一段；本页没有段落就往前找。dy 是标注顶边相对段落顶部的纵向偏移（pt），可以是负数。
+   按中心而不是顶边找：签名顶边常常略高出旁边那行，按顶边会锚到上一段，而上一段在 Word 里折行不同就会跑偏。 */
+function anchorFor(pages, pi, y, h = 0) {
+  const p = pages[pi], q = p.paras.filter(q => q.top <= y + h / 2).at(-1) || p.paras[0];
   if (q) return q.cell ? {n: q.n, dy: y, page: true} : {n: q.n, dy: y - q.top}; // 表格里的段落：相对页面定位，不受单元格限制
   let off = y; for (let i = pi - 1; i >= 0; i--) { const r = pages[i]; if (r.paras.length) { const last = r.paras.at(-1); return {n: last.n, dy: off + r.h - last.top}; } off += r.h; }
   return null;
@@ -128,7 +153,7 @@ async function saveDocx(d) {
   const ctTypes = {png: 'image/png', jpeg: 'image/jpeg'}, addDefault = ext => { if ([...ct.documentElement.children].some(e => e.localName === 'Default' && e.getAttribute('Extension').toLowerCase() === ext)) return; const e = ct.createElementNS(ct.documentElement.namespaceURI, 'Default'); e.setAttribute('Extension', ext); e.setAttribute('ContentType', ctTypes[ext]); ct.documentElement.prepend(e); };
   let docPr = Math.max(0, ...[...xml.getElementsByTagName('*')].filter(e => e.localName === 'docPr').map(e => +e.getAttribute('id') || 0)), n = 0, z = 251659264;
   for (const [pi, p] of d.pages.entries()) for (const it of p.items) {
-    const png = await itemPng(it), a = anchorFor(d.pages, pi, png.y); if (!a) continue; // 整个文档没有段落：放不了
+    const png = await itemPng(it), a = anchorFor(d.pages, pi, png.y, png.h); if (!a) continue; // 整个文档没有段落：放不了
     while (zip.file(new RegExp(`^word/media/ode${n + 1}\\.`)).length || rels.querySelector(`[Id="rIdOde${n + 1}"]`)) n++;
     const name = `ode${++n}.${png.ext}`, rid = `rIdOde${n}`; zip.file(`word/media/${name}`, png.data); addDefault(png.ext);
     const r = rels.createElementNS(rels.documentElement.namespaceURI, 'Relationship'); r.setAttribute('Id', rid); r.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image'); r.setAttribute('Target', `media/${name}`); rels.documentElement.append(r);

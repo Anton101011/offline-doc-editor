@@ -36,11 +36,13 @@ const BR = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 /** breaks: 'hard' (pageBreakBefore) | 'rendered' (cached marker only) | 'br' (Ctrl+Enter: a paragraph holding only <w:br w:type="page"/>).
  *  tableAfterBreak: append a page break and a page holding only a table. links: add a javascript: and an https hyperlink.
  *  pgSize: [w, h] in twentieths of a point (default A4). */
-export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true, breaks = 'hard', emptyLines = 0, tableAfterBreak = false, links = false, pgSize = [11906, 16838], grid = null, gridType = 'lines'} = {}) {
+export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true, breaks = 'hard', emptyLines = 0, tableAfterBreak = false, links = false, pgSize = [11906, 16838], grid = null, gridType = 'lines', cnLetter = false} = {}) {
   let body = emptyLines ? para('空行之前') + '<w:p/>'.repeat(emptyLines) + para('空行之后') : '';
   if (links) body += '<w:p><w:hyperlink r:id="rIdL1"><w:r><w:t>危险链接</w:t></w:r></w:hyperlink></w:p><w:p><w:hyperlink r:id="rIdL2"><w:r><w:t>官网链接</w:t></w:r></w:hyperlink></w:p>';
   // grid: [[字号pt, 行距], ...]，行距 '' | 'auto:360' | 'exact:400' | 'atLeast:300' | 'nosnap'；每段一行字，节里加 15.6pt 的行网格
   if (grid) body += grid.map(([sz, sp], i) => { const [r, v] = sp.split(':'), ppr = sp === 'nosnap' ? '<w:snapToGrid w:val="0"/>' : sp ? `<w:spacing w:line="${v}" w:lineRule="${r}"/>` : ''; return `<w:p><w:pPr>${ppr}</w:pPr><w:r><w:rPr><w:sz w:val="${sz * 2}"/></w:rPr><w:t>第${i + 1}段</w:t></w:r></w:p>`; }).join('');
+  // cnLetter：像 WPS/Word 中文模板那样，正文样式用主题字体（西文 Arial），签字行用 hint=eastAsia 的空格往右推
+  else if (cnLetter) body += '<w:p><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>Latin ABC</w:t></w:r></w:p><w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:sz w:val="28"/></w:rPr><w:t xml:space="preserve">' + ' '.repeat(20) + '签字：</w:t></w:r></w:p>' + para('第3段');
   else if (pageBreakMarks) for (let n = 1; n <= pages; n++) { if (n > 1 && breaks === 'br') body += BR; for (let k = 1; k <= 3; k++) body += para(`第${n}页 第${k}段`, n > 1 && k === 1 && breaks !== 'br' ? breaks : ''); }
   else for (let i = 1; i <= 100; i++) body += exact(`长文档 第${i}行`);
   if (tableAfterBreak) body += BR + table;
@@ -54,6 +56,12 @@ export async function makeDocx({pages = 2, image = false, table: withTable = fal
   if (image) zip.file('word/media/image1.png', solidPng(40, 40, [220, 30, 30]));
   // 网格文档带一个 styles.xml：没有它 Word 会套自己的默认段后 8pt，和真实的中文文档不一样
   if (grid) { zip.file('word/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults></w:styles>`); zip.file('word/_rels/document.xml.rels', (await zip.file('word/_rels/document.xml.rels').async('string')).replace('</Relationships>', '<Relationship Id="rIdSt" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')); zip.file('[Content_Types].xml', (await zip.file('[Content_Types].xml').async('string')).replace('</Types>', '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>')); }
+  if (cnLetter) {
+    zip.file('word/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="1"><w:name w:val="Normal"/><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi" w:eastAsiaTheme="minorEastAsia" w:cstheme="minorBidi"/><w:sz w:val="21"/></w:rPr></w:style></w:styles>`);
+    zip.file('word/theme/theme1.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="t"><a:themeElements><a:fontScheme name="t"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/><a:font script="Hans" typeface="宋体"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/><a:font script="Hans" typeface="宋体"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>');
+    zip.file('word/_rels/document.xml.rels', (await zip.file('word/_rels/document.xml.rels').async('string')).replace('</Relationships>', '<Relationship Id="rIdSt" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rIdTh" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>'));
+    zip.file('[Content_Types].xml', (await zip.file('[Content_Types].xml').async('string')).replace('</Types>', '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>'));
+  }
   zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}</w:body></w:document>`);
   return zip.generateAsync({type: 'nodebuffer'});
 }
