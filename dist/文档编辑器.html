@@ -2769,6 +2769,35 @@ const inCell = (p, xml) => ancestors(p, xml.getElementsByTagNameNS(W_NS, 'body')
 // 注意 <w:br w:type="page"/> 不一样：Word 把含分页符的段落算在分页符之前那一页。
 function startsNewPage(p) { for (const e of p.getElementsByTagName('*')) { if (e.localName === 't' && e.textContent) return false; if (e.localName === 'lastRenderedPageBreak') return true; } return false; }
 
+// 文字对齐网格（中文 Word 常见，一格通常 15.6pt）。每段返回 {pitch: 所在节的行网格 pt（0=没有）, rule, line, snap}；
+// 行距按 段落 → 样式链 → 默认 的顺序取第一个写了的值。
+function gridRules(xml, styles, paras) {
+  const kid = (e, name) => e && [...e.children].find(c => c.localName === name), at = (e, a) => e?.getAttributeNS(W_NS, a) || null;
+  const byId = new Map([...(styles?.getElementsByTagNameNS(W_NS, 'style') || [])].map(e => [at(e, 'styleId'), e]));
+  const normal = [...byId.values()].find(e => at(e, 'type') === 'paragraph' && ['1', 'true'].includes(at(e, 'default')));
+  const defPPr = kid(kid(kid(styles?.documentElement, 'docDefaults'), 'pPrDefault'), 'pPr');
+  const sects = [...xml.getElementsByTagNameNS(W_NS, 'sectPr')].filter(e => ['pPr', 'body'].includes(e.parentElement.localName));
+  const pitchOf = sp => { const g = kid(sp, 'docGrid'); return ['lines', 'linesAndChars', 'snapToChars'].includes(at(g, 'type')) ? (+at(g, 'linePitch') || 0) / 20 : 0; };
+  return paras.map(p => {
+    const sp = sects.find(e => p.contains(e) || p.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING), chain = [kid(p, 'pPr')];
+    let st = at(kid(kid(p, 'pPr'), 'pStyle'), 'val') ? byId.get(at(kid(kid(p, 'pPr'), 'pStyle'), 'val')) : normal;
+    for (let i = 0; st && i < 20; i++) { chain.push(kid(st, 'pPr')); st = byId.get(at(kid(st, 'basedOn'), 'val')); }
+    chain.push(defPPr);
+    const first = (name, a) => { for (const pp of chain) { const v = at(kid(pp, name), a); if (v != null) return v; } return null; };
+    return {pitch: pitchOf(sp), rule: first('spacing', 'lineRule') || 'auto', line: +(first('spacing', 'line') || 240), snap: !['0', 'false', 'off'].includes(first('snapToGrid', 'val'))};
+  });
+}
+// 按 Word 的规则（在 Word 里实测）把对齐网格的段落撑到整格：单倍/多倍取 max(倍数×格, 自然行高向上取整到整格)，
+// 最小值取 max(设定值, 同上)，固定值就是设定值。自然行高按 1.3×字号（宋体在 Word 里的单倍行高）。
+// 浏览器里一行混着不同字号会比行高更高：段落字号设成最大的那个（各段文字先固定住自己的字号），里面的文字不再撑行高。
+function snapToGrid(p, g) {
+  if (!g?.pitch || (!g.snap && g.rule !== 'exact')) return;
+  const kids = [...p.querySelectorAll('*')], f = Math.max(...[p, ...kids.filter(e => e.localName === 'span' && e.textContent)].map(e => parseFloat(getComputedStyle(e).fontSize) * .75));
+  const one = Math.ceil(1.3 * f / g.pitch - .01) * g.pitch, L = g.rule === 'exact' ? g.line / 20 : Math.max(g.rule === 'atLeast' ? g.line / 20 : g.line / 240 * g.pitch, one);
+  for (const e of kids) { if (!e.style.fontSize) e.style.fontSize = getComputedStyle(e).fontSize; e.style.lineHeight = '0'; }
+  p.style.fontSize = f + 'pt'; p.style.lineHeight = L + 'pt';
+}
+
 // Copy of the docx where every paragraph (see bodyParas) starts with a bookmark "<tag>_<n>".
 // docx-preview renders a bookmark as <span id=name>, which tells us where paragraph n landed on screen.
 async function taggedCopy(bytes, tag) {
@@ -2779,7 +2808,8 @@ async function taggedCopy(bytes, tag) {
     const b = xml.createElementNS(W_NS, 'w:bookmarkStart'); b.setAttributeNS(W_NS, 'w:id', String(900000 + n)); b.setAttributeNS(W_NS, 'w:name', `${tag}_${n}`); const pPr = [...p.children].find(c => c.localName === 'pPr'); p.insertBefore(b, pPr ? pPr.nextSibling : p.firstChild); });
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xml));
   const pick = f => new Set(paras.flatMap((p, n) => f(p) ? [n] : []));
-  return {bytes: await zip.generateAsync({type: 'uint8array'}), paraCount: paras.length, starts: pick(startsNewPage), cells: pick(p => inCell(p, xml))};
+  const stylesXml = await zip.file('word/styles.xml')?.async('string'), grid = gridRules(xml, stylesXml && new DOMParser().parseFromString(stylesXml, 'application/xml'), paras);
+  return {bytes: await zip.generateAsync({type: 'uint8array'}), paraCount: paras.length, starts: pick(startsNewPage), cells: pick(p => inCell(p, xml)), grid};
 }
 
 // 文档里的链接：只留站内跳转和 http/https/mailto（新窗口打开），其余（javascript: 等）一律去掉
@@ -2788,12 +2818,13 @@ function safeLinks(root) { for (const a of root.querySelectorAll('a[href]')) { c
 // Word 页面的基础字体：屏幕、测量、导出 PDF 三处用同一套，免得界面样式（13px/1.5 行高）漏进来，导致导出后文字和标注错位
 const DOCX_BASE = 'font:400 16px/normal "Times New Roman",serif;font-feature-settings:normal;letter-spacing:normal;color:#000';
 async function openDocx(bytes) {
-  const tag = `_ode${++docxSeq}`, cls = `dx${docxSeq}`, {bytes: tagged, paraCount, starts, cells} = await taggedCopy(bytes, tag);
+  const tag = `_ode${++docxSeq}`, cls = `dx${docxSeq}`, {bytes: tagged, paraCount, starts, cells, grid} = await taggedCopy(bytes, tag);
   const host = el('div'), styleHost = el('div'); host.style.cssText = 'position:fixed;left:-99999px;top:0;' + DOCX_BASE; document.body.append(host);
   try {
     await docx.renderAsync(tagged, host, styleHost, {className: cls, inWrapper: false, ignoreLastRenderedPageBreak: false, breakPages: true, experimental: true, useBase64URL: true});
     const style = [...styleHost.querySelectorAll('style')].map(s => s.textContent).join('\n'), styleEl = el('style'); styleEl.textContent = style; document.head.append(styleEl);
     await document.fonts?.ready;
+    for (const m of host.querySelectorAll(`span[id^="${tag}_"]`)) { const p = m.closest('p'); if (p) snapToGrid(p, grid[+m.id.slice(tag.length + 1)]); }
     const sections = [...host.children].filter(n => n.localName === 'section');
     if (!sections.length) throw Error('这个 Word 文件里没有可显示的内容');
     const top = (n, s) => (n.getBoundingClientRect().top - s.getBoundingClientRect().top) * .75, first = s => s.querySelector(':scope > article > *');

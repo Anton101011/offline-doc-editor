@@ -13,8 +13,11 @@ try {
   $pages = $doc.ComputeStatistics(2)
   # page each floating shape is anchored on (wdActiveEndPageNumber = 3), in document order
   $anchors = @(foreach ($s in $doc.Shapes) { $s.Anchor.Information(3) }) -join ','
+  # each shape's top relative to its page (pt), and where Word puts each paragraph's first line (wdVerticalPositionRelativeToPage = 6)
+  $tops = @(foreach ($s in $doc.Shapes) { $s.RelativeVerticalPosition = 1; [Math]::Round($s.Top, 1) }) -join ','
+  $paras = @(foreach ($p in $doc.Paragraphs) { $r = $p.Range.Duplicate; $r.Collapse(1); [Math]::Round($r.Information(6), 1) }) -join ','
   $doc.Close([ref]0)
-  Write-Output "OK shapes=$shapes pages=$pages anchors=$anchors"
+  Write-Output "OK shapes=$shapes pages=$pages anchors=$anchors tops=$tops paras=$paras"
   exit 0
 } catch {
   Write-Output "FAIL $($_.Exception.Message)"

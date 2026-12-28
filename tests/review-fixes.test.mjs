@@ -30,14 +30,14 @@ test('Ctrl+Enter 分页：第 2 页顶部的签名在 Word 里仍在第 2 页', 
   await open(page, {pages: 2, breaks: 'br'}, 2);
   await textAt(page, 2, 150, 30, '顶部');
   fs.writeFileSync('tests/out/br-top.docx', (await saveAs(page, 'docx')).buffer);
-  expect(wordCheck('tests/out/br-top.docx')).toMatch(/^OK shapes=1 pages=2 anchors=2$/m);
+  expect(wordCheck('tests/out/br-top.docx')).toMatch(/^OK shapes=1 pages=2 anchors=2 /m);
 });
 
 test('分页后只有表格的一页：标注在 Word 里仍在这一页', async ({page}) => {
   await open(page, {pages: 1, tableAfterBreak: true}, 2);
   await textAt(page, 2, 150, 400, '表格页');
   fs.writeFileSync('tests/out/table-page.docx', (await saveAs(page, 'docx')).buffer);
-  expect(wordCheck('tests/out/table-page.docx')).toMatch(/^OK shapes=1 pages=2 anchors=2$/m);
+  expect(wordCheck('tests/out/table-page.docx')).toMatch(/^OK shapes=1 pages=2 anchors=2 /m);
 });
 
 test('只有分页符的段落不在下一页预览里多出一行', async ({page}) => {
