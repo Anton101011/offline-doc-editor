@@ -50,7 +50,7 @@ async function imagesToPdf(files) {
 }
 async function openFiles(files) {
   const pdfs = files.filter(isPdf), imgs = files.filter(isImg);
-  if (!pdfs.length && !imgs.length) return toast('只支持 PDF 和图片');
+  if (!pdfs.length && !imgs.length) return toast(files.some(f => /\.(doc|wps|odt)$/i.test(f.name)) ? '不支持这种格式，请先在 Word/WPS 里另存为 .docx' : '只支持 PDF 和图片');
   await busy('正在打开…', async () => {
     for (const f of pdfs) addDoc(f.name, f.size, await openSource(new Uint8Array(await f.arrayBuffer())));
     if (imgs.length) { addDoc(imgs[0].name.replace(/\.\w+$/, '') + '.pdf', 0, await openSource(await imagesToPdf(imgs))); D.dirty = true; }
