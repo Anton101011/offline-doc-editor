@@ -40,3 +40,54 @@ async function openDocx(bytes) {
     return {pages, docx: {bytes, style, styleEl, paraCount, mapped: seen.size === paraCount}};
   } finally { host.remove(); }
 }
+
+/* 标注 → 图片。返回图片数据和它在页面上的框（pt）。线条类会向外留出线宽一半的边距，免得被裁掉。 */
+const PX_PER_PT = 3;
+async function itemPng(it) {
+  if (it.t === 'img' && !it.a) return {data: it.im.data, ext: it.im.jpg ? 'jpeg' : 'png', x: it.x, y: it.y, w: it.w, h: it.h};
+  const pad = isBox(it) ? 0 : (it.width || 1.2) / 2 + 1, x = it.x - pad, y = it.y - pad, w = it.w + pad * 2, h = it.h + pad * 2, c = el('canvas');
+  c.width = Math.max(1, Math.round(w * PX_PER_PT)); c.height = Math.max(1, Math.round(h * PX_PER_PT)); const g = c.getContext('2d'); g.scale(c.width / w, c.height / h);
+  if (isBox(it)) { // 图片或文字：按旋转角度画进框里
+    const src = it.t === 'img' ? await loadBitmap(it.im.url) : await createImageBitmap(new Blob([await textPng(it)], {type: 'image/png'})), [iw, ih] = it.a % 180 ? [it.h, it.w] : [it.w, it.h];
+    g.translate(w / 2, h / 2); g.rotate(it.a * Math.PI / 180); g.drawImage(src, -iw / 2, -ih / 2, iw, ih);
+  } else {
+    g.translate(-x, -y); g.lineCap = g.lineJoin = 'round';
+    for (const s of shapes(it)) { const path = new Path2D(toD(s.ops)); if (s.fill) { g.fillStyle = s.fill; g.fill(path); } if (s.stroke) { g.strokeStyle = s.stroke; g.lineWidth = s.lw; g.stroke(path); } }
+  }
+  const data = await (await toBlob(c)).arrayBuffer(); c.width = 0; return {data, ext: 'png', x, y, w, h};
+}
+const loadBitmap = async url => { const i = new Image(); i.src = url; await i.decode(); return i; };
+
+/* 锚点：标注所在页上、在它上方最近的正文段落；没有就用本页第一段；本页没有段落就往前找。dy 是相对段落顶部的纵向偏移（pt）。 */
+function anchorFor(pages, pi, y) {
+  const p = pages[pi], q = p.paras.filter(q => q.top <= y).at(-1) || p.paras[0];
+  if (q) return {n: q.n, dy: y - q.top};
+  let off = y; for (let i = pi - 1; i >= 0; i--) { const r = pages[i]; if (r.paras.length) { const last = r.paras.at(-1); return {n: last.n, dy: off + r.h - last.top}; } off += r.h; }
+  return null;
+}
+
+const EMU = 12700, NS_DECL = `xmlns:w="${W_NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"`;
+const anchorRun = ({rid, id, name, x, dy, w, h, z}) => `<w:r ${NS_DECL}><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${z}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>`
+  + `<wp:positionH relativeFrom="page"><wp:posOffset>${Math.round(x * EMU)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>${Math.round(dy * EMU)}</wp:posOffset></wp:positionV>`
+  + `<wp:extent cx="${Math.round(w * EMU)}" cy="${Math.round(h * EMU)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="${id}" name="${name}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>`
+  + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+  + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(w * EMU)}" cy="${Math.round(h * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+
+async function saveDocx(d) {
+  const zip = await JSZip.loadAsync(d.docx.bytes), parse = s => new DOMParser().parseFromString(s, 'application/xml'), text = async n => zip.file(n)?.async('string');
+  const xml = parse(await text('word/document.xml')), paras = bodyParas(xml);
+  const RELS = 'word/_rels/document.xml.rels', rels = parse(await text(RELS) || '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>'), ct = parse(await text('[Content_Types].xml'));
+  const ctTypes = {png: 'image/png', jpeg: 'image/jpeg'}, addDefault = ext => { if ([...ct.documentElement.children].some(e => e.localName === 'Default' && e.getAttribute('Extension').toLowerCase() === ext)) return; const e = ct.createElementNS(ct.documentElement.namespaceURI, 'Default'); e.setAttribute('Extension', ext); e.setAttribute('ContentType', ctTypes[ext]); ct.documentElement.prepend(e); };
+  let docPr = Math.max(0, ...[...xml.getElementsByTagName('*')].filter(e => e.localName === 'docPr').map(e => +e.getAttribute('id') || 0)), n = 0, z = 251659264;
+  for (const [pi, p] of d.pages.entries()) for (const it of p.items) {
+    const png = await itemPng(it), a = anchorFor(d.pages, pi, png.y); if (!a) continue; // 整个文档没有段落：放不了
+    while (zip.file(new RegExp(`^word/media/ode${n + 1}\\.`)).length || rels.querySelector(`[Id="rIdOde${n + 1}"]`)) n++;
+    const name = `ode${++n}.${png.ext}`, rid = `rIdOde${n}`; zip.file(`word/media/${name}`, png.data); addDefault(png.ext);
+    const r = rels.createElementNS(rels.documentElement.namespaceURI, 'Relationship'); r.setAttribute('Id', rid); r.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image'); r.setAttribute('Target', `media/${name}`); rels.documentElement.append(r);
+    const run = xml.importNode(parse(anchorRun({rid, id: ++docPr, name, x: png.x, dy: a.dy, w: png.w, h: png.h, z: z++})).documentElement, true), para = paras[a.n], pPr = [...para.children].find(c => c.localName === 'pPr');
+    para.insertBefore(run, pPr ? pPr.nextSibling : para.firstChild);
+  }
+  const ser = x => new XMLSerializer().serializeToString(x).replace(/^(?!<\?xml)/, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n');
+  zip.file('word/document.xml', ser(xml)); zip.file(RELS, ser(rels)); zip.file('[Content_Types].xml', ser(ct));
+  return zip.generateAsync({type: 'uint8array', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+}

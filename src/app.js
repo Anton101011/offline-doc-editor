@@ -60,7 +60,7 @@ async function openFiles(files) {
 }
 function addWordDoc(name, size, r) { const d = {name, key: 'pos:' + name + size, type: 'docx', base: null, docx: r.docx, pages: r.pages, srcs: [], undo: [], redo: [], dirty: false}; docs.push(d); showDoc(d); }
 const WORD_OFF = '[data-tool=redact],[data-x=split],[data-x=images],[data-x=text],#bMark,#pageOps button';
-function applyMode(d) { const w = d?.type === 'docx'; $('docxNote').hidden = !w; $$(WORD_OFF).forEach(b => { b.dataset.t0 ??= b.title; b.disabled = w || (b.classList.contains('need') && !d); b.title = w ? '转成 PDF 后可用' : b.dataset.t0; }); }
+function applyMode(d) { const w = d?.type === 'docx'; $('docxNote').hidden = !w; $('bSave').hidden = w; $('mSave').hidden = !w; $$(WORD_OFF).forEach(b => { b.dataset.t0 ??= b.title; b.disabled = w || (b.classList.contains('need') && !d); b.title = w ? '转成 PDF 后可用' : b.dataset.t0; }); }
 function addDoc(name, size, src) { const d = {name, key: 'pos:' + name + size, type: 'pdf', base: src, pages: src.pages, srcs: [src], undo: [], redo: [], dirty: false}; docs.push(d); showDoc(d); }
 function showDoc(d) {
   leaveDoc(); D = d; sel = null; picked.clear(); setTool('select'); closeFind();
@@ -445,7 +445,9 @@ async function parts(groups) { const full = await L.PDFDocument.load(await finis
 async function rasterAll(bytes, dpi, type, q, cb) {
   const s = await openSource(bytes); try { for (const p of s.pages) { const k = Math.min(dpi / 72, Math.sqrt(24e6 / (p.w * p.h))), v = p.page.getViewport({scale: k}), c = el('canvas'); c.width = Math.ceil(v.width); c.height = Math.ceil(v.height); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await p.page.render({canvasContext: g, viewport: v, intent: 'print'}).promise; await cb(await toBlob(c, type, q), p); c.width = 0; p.page.cleanup(); } } finally { s.doc.destroy(); s.port.terminate(); }
 }
-const save = () => D && !locked() && busy('正在保存…', async () => { const d = D; document.activeElement?.blur?.(); const b = await finish(await build(d)); download(b, stem() + '-已编辑.pdf'); d.dirty = false; return '已保存到下载文件夹，原文件未改动'; });
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const saveWord = () => D && busy('正在保存…', async () => { const d = D; document.activeElement?.blur?.(); download(await saveDocx(d), stem() + '-已编辑.docx', DOCX_MIME); d.dirty = false; return '已保存到下载文件夹，原文件未改动'; });
+const save = () => D?.type === 'docx' ? saveWord() : D && !locked() && busy('正在保存…', async () => { const d = D; document.activeElement?.blur?.(); const b = await finish(await build(d)); download(b, stem() + '-已编辑.pdf'); d.dirty = false; return '已保存到下载文件夹，原文件未改动'; });
 const print = () => D && !locked() && busy('正在准备打印…', async () => {
   const box = $('print'); box.replaceChildren(); let size; await rasterAll(await finish(await build()), 200, 'image/jpeg', .92, async (b, p) => { size ??= [p.w, p.h]; const i = el('img'); i.src = URL.createObjectURL(b); await i.decode(); box.append(i); });
   const st = el('style'); st.textContent = `@page{size:${size[0]}pt ${size[1]}pt;margin:0}`; box.append(st); box.insertBefore(st, box.firstChild); $('toast').hidden = true; window.print(); box.querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src)); box.replaceChildren();
@@ -460,6 +462,7 @@ const exporters = {
   images() { if (!locked()) busy('正在转换…', async () => { const z = {}; let i = 0; await rasterAll(await finish(await build()), 200, 'image/png', 1, async b => z[`${String(++i).padStart(3, '0')}.png`] = new Uint8Array(await b.arrayBuffer())); i === 1 ? download(z['001.png'], stem() + '.png', 'image/png') : download(fflate.zipSync(z, {level: 0}), stem() + '-图片.zip', 'application/zip'); return `已导出 ${i} 张图片`; }); },
   text() { busy('正在提取文字…', async () => { let s = ''; for (const p of D.pages) s += (await p.page.getTextContent()).items.map(i => i.str + (i.hasEOL ? '\n' : '')).join('') + '\n\n'; if (!s.trim()) return '没有可提取的文字，可能是扫描件'; download('﻿' + s, stem() + '.txt', 'text/plain'); return '已导出文字'; }); }
 };
+$('mSave').onclick = e => { const x = e.target.dataset.sv; if (!x) return; $('mSave').open = false; if (x === 'docx') saveWord(); };
 $('mExport').onclick = e => { const x = e.target.dataset.x; if (x) { $('mExport').open = false; exporters[x](); } };
 addEventListener('pointerdown', e => { if (!e.target.closest?.('.menu')) $$('.menu').forEach(m => m.open = false); });
 

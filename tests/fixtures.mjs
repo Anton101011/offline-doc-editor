@@ -24,16 +24,17 @@ export function solidPng(w, h, [r, g, b]) {
 }
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
-const para = (text, brk = false) => `<w:p><w:r>${brk ? '<w:lastRenderedPageBreak/>' : ''}<w:t>${text}</w:t></w:r></w:p>`;
+// brk: 'hard' = real page break (pageBreakBefore, Word paginates the same way); 'rendered' = only Word's cached lastRenderedPageBreak marker
+const para = (text, brk = '') => `<w:p>${brk === 'hard' ? '<w:pPr><w:pageBreakBefore/></w:pPr>' : ''}<w:r>${brk === 'rendered' ? '<w:lastRenderedPageBreak/>' : ''}<w:t>${text}</w:t></w:r></w:p>`;
 const exact = text => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
 const imagePara = '<w:p><w:r><w:drawing><wp:inline><wp:extent cx="762000" cy="762000"/><wp:docPr id="1" name="red"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="red.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="762000" cy="762000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
 const table = '<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="8"/><w:left w:val="single" w:sz="8"/><w:bottom w:val="single" w:sz="8"/><w:right w:val="single" w:sz="8"/><w:insideH w:val="single" w:sz="8"/><w:insideV w:val="single" w:sz="8"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>'
   + ['姓名', '身份证号'].map((a, i) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${para(a)}</w:tc><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${para('单元格' + i)}</w:tc></w:tr>`).join('') + '</w:tbl>';
 
-/** pages: number of pages; pageBreakMarks=false makes one long flowing document of about `pages` A4 pages. */
-export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true} = {}) {
+/** pages: number of pages; breaks: 'hard' | 'rendered'; pageBreakMarks=false makes one long flowing document of about 3 A4 pages. */
+export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true, breaks = 'hard'} = {}) {
   let body = '';
-  if (pageBreakMarks) for (let n = 1; n <= pages; n++) for (let k = 1; k <= 3; k++) body += para(`第${n}页 第${k}段`, n > 1 && k === 1);
+  if (pageBreakMarks) for (let n = 1; n <= pages; n++) for (let k = 1; k <= 3; k++) body += para(`第${n}页 第${k}段`, n > 1 && k === 1 ? breaks : '');
   else for (let i = 1; i <= 100; i++) body += exact(`长文档 第${i}行`);
   if (withTable) body += table;
   if (image) body += imagePara;

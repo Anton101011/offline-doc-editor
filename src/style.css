@@ -11,6 +11,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid #7170ff}
 button.on{background:rgba(113,112,255,.22);color:#fff;border-color:#7170ff}
 button.primary{background:#5e6ad2;color:#fff}
 button.primary:hover{background:#828fff}
+.menu>summary.primary{background:#5e6ad2;color:#fff}.menu>summary.primary:hover{background:#828fff}
 button:disabled{opacity:.35;pointer-events:none}
 #tabs{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto}
 .tab{display:flex;align-items:center;max-width:220px;border-radius:6px;background:#191a1b;color:#8a8f98;flex:none}
@@ -40,7 +41,7 @@ input[type=text],input[type=number]{font:inherit;color:#f7f8f8;background:#08090
 .night .sheet>canvas,.night .docxPage{filter:invert(.9) hue-rotate(180deg)}
 .docxPage{position:absolute;left:0;top:0;transform-origin:0 0;transform:scale(calc(var(--scale-factor) * .75));background:#fff;color:#000}
 .docxPage>section{margin:0!important;box-shadow:none!important}
-#docxNote{position:sticky;left:0;top:-16px;z-index:5;margin:-16px 0 12px;padding:6px 12px;background:#191a1b;color:#8a8f98;font-size:12px;text-align:center}.night .page{background:#1a1a1a}
+#docxNote{pointer-events:none;position:sticky;left:0;top:-16px;z-index:5;margin:-16px 0 12px;padding:6px 12px;background:#191a1b;color:#8a8f98;font-size:12px;text-align:center}.night .page{background:#1a1a1a}
 .sheet .textLayer{opacity:1;z-index:auto}.sheet .annotationLayer{z-index:auto}
 .sheet .textLayer ::selection{background:rgba(60,110,255,.35)}
 .annotationLayer input,.annotationLayer textarea,.annotationLayer select{color-scheme:light;color:#000}

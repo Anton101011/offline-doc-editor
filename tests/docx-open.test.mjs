@@ -58,8 +58,8 @@ test('PDF 和 Word 标签切换互不影响', async ({page}) => {
   await expect(page.locator('#pages .it')).toHaveCount(1);
 });
 
-test('段落和页的对应：分页段落算在新的一页', async ({page}) => {
-  await openDocx(page, {pages: 2});
+for (const breaks of ['hard', 'rendered']) test(`段落和页的对应：分页段落算在新的一页（${breaks}）`, async ({page}) => {
+  await openDocx(page, {pages: 2, breaks});
   await expect(page.locator('#pageAll')).toHaveText('/ 2');
   const paras = await page.evaluate(() => D.pages.map(p => p.paras.map(q => q.n)));
   expect(paras).toEqual([[0, 1, 2], [3, 4, 5]]);
