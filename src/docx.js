@@ -8,7 +8,10 @@ const bodyParas = xml => [...xml.getElementsByTagNameNS(W_NS, 'body')[0].childre
 // docx-preview renders a bookmark as <span id=name>, which tells us where paragraph n landed on screen.
 async function taggedCopy(bytes, tag) {
   const zip = await JSZip.loadAsync(bytes), xml = new DOMParser().parseFromString(await zip.file('word/document.xml').async('string'), 'application/xml'), paras = bodyParas(xml);
-  paras.forEach((p, n) => { const b = xml.createElementNS(W_NS, 'w:bookmarkStart'); b.setAttributeNS(W_NS, 'w:id', String(900000 + n)); b.setAttributeNS(W_NS, 'w:name', `${tag}_${n}`); const pPr = [...p.children].find(c => c.localName === 'pPr'); p.insertBefore(b, pPr ? pPr.nextSibling : p.firstChild); });
+  paras.forEach((p, n) => {
+    // 空段落：docx-preview 几乎不给高度，Word 会留一行。补一个零宽字符（用段落标记的字号），只影响预览。
+    if (![...p.getElementsByTagNameNS(W_NS, 't')].some(t => t.textContent)) { const r = xml.createElementNS(W_NS, 'w:r'), mark = [...p.children].find(c => c.localName === 'pPr')?.getElementsByTagNameNS(W_NS, 'rPr')[0], t = xml.createElementNS(W_NS, 'w:t'); if (mark) r.append(mark.cloneNode(true)); t.textContent = '​'; r.append(t); p.append(r); }
+    const b = xml.createElementNS(W_NS, 'w:bookmarkStart'); b.setAttributeNS(W_NS, 'w:id', String(900000 + n)); b.setAttributeNS(W_NS, 'w:name', `${tag}_${n}`); const pPr = [...p.children].find(c => c.localName === 'pPr'); p.insertBefore(b, pPr ? pPr.nextSibling : p.firstChild); });
   zip.file('word/document.xml', new XMLSerializer().serializeToString(xml));
   return {bytes: await zip.generateAsync({type: 'uint8array'}), paraCount: paras.length};
 }

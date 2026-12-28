@@ -65,3 +65,12 @@ for (const breaks of ['hard', 'rendered']) test(`段落和页的对应：分页�
   expect(paras).toEqual([[0, 1, 2], [3, 4, 5]]);
   expect(await page.evaluate(() => D.docx.mapped)).toBe(true);
 });
+
+test('空段落和 Word 一样占一行高度', async ({page}) => {
+  await openDocx(page, {pages: 1, emptyLines: 3});
+  await expect(page.locator('#pageAll')).toHaveText('/ 1');
+  const tops = await page.evaluate(() => D.pages[0].paras.map(q => q.top));
+  const line = tops[1] - tops[0]; // 空行之前 → 第一个空段落
+  expect(line).toBeGreaterThan(8);
+  expect(tops[4] - tops[1]).toBeGreaterThan(line * 2.5); // 三个空段落各占约一行
+});

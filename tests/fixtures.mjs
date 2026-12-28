@@ -32,8 +32,8 @@ const table = '<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="8" w:sp
   + ['姓名', '身份证号'].map((a, i) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${para(a)}</w:tc><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>${para('单元格' + i)}</w:tc></w:tr>`).join('') + '</w:tbl>';
 
 /** pages: number of pages; breaks: 'hard' | 'rendered'; pageBreakMarks=false makes one long flowing document of about 3 A4 pages. */
-export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true, breaks = 'hard'} = {}) {
-  let body = '';
+export async function makeDocx({pages = 2, image = false, table: withTable = false, pageBreakMarks = true, breaks = 'hard', emptyLines = 0} = {}) {
+  let body = emptyLines ? para('空行之前') + '<w:p/>'.repeat(emptyLines) + para('空行之后') : '';
   if (pageBreakMarks) for (let n = 1; n <= pages; n++) for (let k = 1; k <= 3; k++) body += para(`第${n}页 第${k}段`, n > 1 && k === 1 ? breaks : '');
   else for (let i = 1; i <= 100; i++) body += exact(`长文档 第${i}行`);
   if (withTable) body += table;
