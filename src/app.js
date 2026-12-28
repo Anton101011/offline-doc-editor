@@ -24,7 +24,7 @@ function download(data, name, type = 'application/pdf') {
   const a = el('a'); a.href = URL.createObjectURL(new Blob([data], {type})); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-const stem = () => D.name.replace(/\.pdf$/i, '');
+const stem = () => D.name.replace(/\.[^.]+$/, '');
 
 /* ---------- 打开 ---------- */
 async function openSource(bytes) {
@@ -37,7 +37,7 @@ async function openSource(bytes) {
   catch (e) { src.lock = /encrypt/i.test(e.message) ? '这个 PDF 已加密，只能阅读和搜索' : '这个 PDF 结构特殊，只能阅读和搜索'; }
   src.pages = await Promise.all(Array.from({length: src.doc.numPages}, async (_, idx) => {
     const page = await src.doc.getPage(idx + 1), view = page.getViewport({scale: 1});
-    return {id: uid++, src, idx, page, view, w: view.width, h: view.height, rot: 0, items: []};
+    return {id: uid++, kind: 'pdf', src, idx, page, view, w: view.width, h: view.height, rot: 0, items: []};
   }));
   src.doc.annotationStorage.onSetModified = () => { const d = docs.find(d => d.pages.some(p => p.src === src)); if (d) d.dirty = true; };
   return src;
@@ -49,18 +49,22 @@ async function imagesToPdf(files) {
   return out.save();
 }
 async function openFiles(files) {
-  const pdfs = files.filter(isPdf), imgs = files.filter(isImg);
-  if (!pdfs.length && !imgs.length) return toast(files.some(f => /\.(doc|wps|odt)$/i.test(f.name)) ? '不支持这种格式，请先在 Word/WPS 里另存为 .docx' : '只支持 PDF 和图片');
+  const pdfs = files.filter(isPdf), imgs = files.filter(isImg), words = files.filter(isDocx);
+  if (!pdfs.length && !imgs.length && !words.length) return toast(files.some(f => /\.(doc|wps|odt)$/i.test(f.name)) ? '不支持这种格式，请先在 Word/WPS 里另存为 .docx' : '只支持 PDF 和图片');
   await busy('正在打开…', async () => {
     for (const f of pdfs) addDoc(f.name, f.size, await openSource(new Uint8Array(await f.arrayBuffer())));
+    for (const f of words) addWordDoc(f.name, f.size, await openDocx(new Uint8Array(await f.arrayBuffer())));
     if (imgs.length) { addDoc(imgs[0].name.replace(/\.\w+$/, '') + '.pdf', 0, await openSource(await imagesToPdf(imgs))); D.dirty = true; }
-    return D.base.lock;
+    return D.base?.lock;
   });
 }
-function addDoc(name, size, src) { const d = {name, key: 'pos:' + name + size, base: src, pages: src.pages, srcs: [src], undo: [], redo: [], dirty: false}; docs.push(d); showDoc(d); }
+function addWordDoc(name, size, r) { const d = {name, key: 'pos:' + name + size, type: 'docx', base: null, docx: r.docx, pages: r.pages, srcs: [], undo: [], redo: [], dirty: false}; docs.push(d); showDoc(d); }
+const WORD_OFF = '[data-tool=redact],[data-x=split],[data-x=images],[data-x=text],#bMark,#pageOps button';
+function applyMode(d) { const w = d?.type === 'docx'; $('docxNote').hidden = !w; $$(WORD_OFF).forEach(b => { b.dataset.t0 ??= b.title; b.disabled = w || (b.classList.contains('need') && !d); b.title = w ? '转成 PDF 后可用' : b.dataset.t0; }); }
+function addDoc(name, size, src) { const d = {name, key: 'pos:' + name + size, type: 'pdf', base: src, pages: src.pages, srcs: [src], undo: [], redo: [], dirty: false}; docs.push(d); showDoc(d); }
 function showDoc(d) {
   leaveDoc(); D = d; sel = null; picked.clear(); setTool('select'); closeFind();
-  $('empty').hidden = !!d; $('side').hidden = !d || $('bSide').dataset.off === '1'; $('toolbar').hidden = !d; $$('.need').forEach(b => b.disabled = !d);
+  $('empty').hidden = !!d; $('side').hidden = !d || $('bSide').dataset.off === '1'; $('toolbar').hidden = !d; $$('.need').forEach(b => b.disabled = !d); applyMode(d);
   if (d) { if (!d.scale) d.scale = Math.min(fitScale(), 1.6); applyScale(d.scale); }
   refresh(); drawTabs(); drawOutline();
   if (d) { let pos = d.pos; try { pos ??= JSON.parse(localStorage[d.key] || 'null'); } catch {} const p = pos && d.pages[pos[0]]; p ? goTo(p, pos[1]) : main.scrollTop = 0; }
@@ -74,7 +78,7 @@ function leaveDoc() {
 function closeDoc(d) {
   if (d.dirty && !confirm(`「${d.name}」还没保存，确定关闭？`)) return;
   const i = docs.indexOf(d); if (d === D) leaveDoc(), D = null;
-  docs.splice(i, 1); d.srcs.forEach(s => { s.doc.destroy(); s.port.terminate(); });
+  docs.splice(i, 1); d.docx?.styleEl.remove(); d.srcs.forEach(s => { s.doc.destroy(); s.port.terminate(); });
   if (!D) showDoc(docs[Math.min(i, docs.length - 1)] || null); else drawTabs();
 }
 function drawTabs() {
@@ -86,7 +90,7 @@ function drawTabs() {
 
 /* ---------- 编辑历史 ---------- */
 const snap = () => D.pages.map(p => ({...p, items: p.items.map(i => ({...i}))}));
-function locked() { const s = D.pages.map(p => p.src).find(s => s.lock); if (s) toast(s.lock); return !!s; }
+function locked() { const s = D.pages.map(p => p.src).find(s => s?.lock); if (s) toast(s.lock); return !!s; }
 function pushUndo(s) { D.undo.push(s); if (D.undo.length > 100) D.undo.shift(); D.redo = []; D.dirty = true; }
 function mutate(fn) { if (locked()) return false; const s = snap(); fn(); pushUndo(s); refresh(); return true; }
 function travel(from, to) { if (!D[from].length) return; D[to].push(snap()); D.pages = D[from].pop(); D.dirty = true; sel = null; refresh(); if (findState.q) runFind(); }
@@ -105,9 +109,9 @@ function place(e, p) {
 const byId = id => D?.pages.find(p => p.id === id);
 const watch = new IntersectionObserver(es => es.forEach(x => { const e = els.get(+x.target.dataset.id); if (!e) return; e.near = x.isIntersecting; e.near ? paint(e) : drop(e); }), {root: main, rootMargin: '800px'});
 const watchT = new IntersectionObserver(es => es.forEach(x => { const e = thumbs.get(+x.target.dataset.id); if (!e) return; e.near = x.isIntersecting; e.near ? paint(e, true) : drop(e); }), {root: $('thumbs'), rootMargin: '400px'});
-function drop(e) { e.gen++; e.task?.cancel(); e.task = null; if (e.canvas) { e.canvas.width = 0; e.canvas.remove(); e.canvas = null; } e.at = 0; e.text?.div.remove(); e.text = null; e.annot?.remove(); e.annot = null; }
+function drop(e) { e.gen++; e.task?.cancel(); e.task = null; if (e.canvas) { e.canvas.width = 0; e.canvas.remove(); e.canvas = null; } e.at = 0; e.text?.div.remove(); e.text = null; e.annot?.remove(); e.annot = null; e.html?.remove(); e.html = null; }
 async function paint(e, thumb) {
-  const p = byId(e.id); if (!p) return;
+  const p = byId(e.id); if (!p) return; if (p.kind === 'html') return paintHtml(e, p, thumb);
   let s = (thumb ? 120 / visW(p) : scale) * Math.max(devicePixelRatio, thumb ? 1 : 1.5);
   s = Math.min(s, Math.sqrt(24e6 / (p.w * p.h)), 8000 / Math.max(p.w, p.h));
   if (e.at === s) return;
@@ -119,6 +123,11 @@ async function paint(e, thumb) {
     if (e.canvas) { e.canvas.width = 0; e.canvas.remove(); } e.canvas = c; e.sheet.prepend(c); e.task = null;
     if (!thumb && !e.text) await paintLayers(e, p, gen);
   } catch (err) { if (err.name !== 'RenderingCancelledException') { console.error(err); toast('页面渲染失败：' + err.message); } }
+}
+const textNodes = n => { const out = [], w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); while (w.nextNode()) out.push(w.currentNode); return out; };
+function paintHtml(e, p, thumb) { // Word 页：直接放 docx-preview 生成的 HTML，按比例缩放
+  if (e.html) return; const w = el('div', 'docxPage'); w.style.width = p.w / .75 + 'px'; w.style.height = p.h / .75 + 'px'; w.append(thumb ? p.node.cloneNode(true) : p.node); e.html = w; e.sheet.prepend(w);
+  if (!thumb) { e.text = {div: p.node, textDivs: textNodes(p.node).map(firstChild => ({firstChild}))}; paintFind(); }
 }
 async function paintLayers(e, p, gen) {
   const content = await p.page.getTextContent(), annots = await p.page.getAnnotations(); if (gen !== e.gen || e.text) return;
@@ -184,7 +193,7 @@ function setScale(s, x, y) {
 main.addEventListener('wheel', e => { if ((e.ctrlKey || e.metaKey) && D) { e.preventDefault(); setScale(scale * Math.exp(-clamp(e.deltaY, -50, 50) / 120), e.clientX, e.clientY); } }, {passive: false});
 $('pageNo').onchange = e => { const p = D.pages[clamp(parseInt(e.target.value) || 1, 1, D.pages.length) - 1]; e.target.blur(); goTo(p); onScroll(); };
 async function drawOutline() {
-  const d = D; $('outline').replaceChildren(); if (!d) return; const tree = await d.base.doc.getOutline(); if (d !== D) return;
+  const d = D; $('outline').replaceChildren(); if (!d) return; if (!d.base) return $('outline').textContent = '这个文件没有目录'; const tree = await d.base.doc.getOutline(); if (d !== D) return;
   const add = (list, depth) => list.forEach(n => { const b = el('button'); b.textContent = b.title = n.title; b.style.paddingLeft = 6 + depth * 12 + 'px'; b.onclick = () => n.dest && goDest(d.base, n.dest); $('outline').append(b); add(n.items, depth + 1); });
   tree?.length ? add(tree, 0) : $('outline').textContent = '这个 PDF 没有目录';
 }
@@ -339,9 +348,10 @@ $('selbar').onclick = e => { const d = e.target.dataset; if (d.h) markText('hl',
 /* ---------- 搜索（忽略大小写、空格和换行） ---------- */
 let findState = {q: '', hits: [], cur: -1}, findRun = 0;
 const fold = s => s.normalize('NFKC').toLowerCase().replace(/\s/g, '');
+function textIndex(strs) { let s = ''; const map = []; strs.forEach((str, i) => { for (let k = 0; k < str.length; k++) { const f = fold(str[k]); s += f; for (let j = 0; j < f.length; j++) map.push([i, k]); } }); return {s, map}; }
 async function pageIndex(p) {
-  if (p.page._idx) return p.page._idx; const c = await p.page.getTextContent(); let s = ''; const map = [];
-  c.items.forEach((it, i) => { for (let k = 0; k < it.str.length; k++) { const f = fold(it.str[k]); s += f; for (let j = 0; j < f.length; j++) map.push([i, k]); } }); return p.page._idx = {s, map};
+  if (p.kind === 'html') return p.node._idx ??= textIndex(textNodes(p.node).map(n => n.data));
+  if (p.page._idx) return p.page._idx; const c = await p.page.getTextContent(); return p.page._idx = textIndex(c.items.map(i => i.str));
 }
 async function runFind() {
   const run = ++findRun, q = fold($('q').value), hits = []; if (q) for (const p of D.pages) { const {s, map} = await pageIndex(p); if (run !== findRun) return; for (let i = s.indexOf(q); i >= 0; i = s.indexOf(q, i + q.length)) hits.push({id: p.id, from: map[i], to: map[i + q.length - 1]}); }
@@ -373,9 +383,9 @@ $('thumbs').ondrop = e => {
   e.preventDefault(); e.stopPropagation(); $$('.thumb.over').forEach(t => t.classList.remove('over')); const id = +e.target.closest('.thumb')?.dataset.id; let at = id ? D.pages.findIndex(p => p.id === id) : D.pages.length;
   if (e.dataTransfer.files.length) return insertFiles([...e.dataTransfer.files], at); movePages(at);
 };
-function movePages(at) { const mv = D.pages.filter(p => picked.has(p.id)); if (!mv.length) return; mutate(() => { const before = D.pages.slice(0, at).filter(p => !picked.has(p.id)), after = D.pages.slice(at).filter(p => !picked.has(p.id)); D.pages = [...before, ...mv, ...after]; }); }
+function movePages(at) { if (D.type === 'docx') return; const mv = D.pages.filter(p => picked.has(p.id)); if (!mv.length) return; mutate(() => { const before = D.pages.slice(0, at).filter(p => !picked.has(p.id)), after = D.pages.slice(at).filter(p => !picked.has(p.id)); D.pages = [...before, ...mv, ...after]; }); }
 async function insertFiles(files, at) {
-  if (locked()) return; const d = D; await busy('正在插入…', async () => { const add = [];
+  if (locked() || D.type === 'docx') return; const d = D; await busy('正在插入…', async () => { const add = [];
     for (const f of files) { if (!isPdf(f) && !isImg(f)) continue; const s = await openSource(isPdf(f) ? new Uint8Array(await f.arrayBuffer()) : await imagesToPdf([f])); if (s.lock) { s.port.terminate(); throw Error(f.name + '：' + s.lock); } d.srcs.push(s); add.push(...s.pages); }
     if (D !== d || !add.length) return '没有可插入的文件'; mutate(() => { D.pages = D.pages.toSpliced(at, 0, ...add); }); goTo(add[0]); return `已插入 ${add.length} 页`; });
 }
@@ -484,7 +494,7 @@ $('mDate').onclick = e => { const f = e.target.dataset.f; if (!f) return; try { 
 
 /* ---------- 按钮、快捷键、拖放 ---------- */
 function pick(accept, fn) { const f = $('file'); f.accept = accept; f.value = ''; f.onchange = () => f.files.length && fn([...f.files]); f.click(); }
-const open = () => pick('.pdf,image/*', openFiles);
+const open = () => pick('.pdf,.docx,image/*', openFiles);
 $('bOpen').onclick = $('empty').onclick = open; $('bSave').onclick = save; $('bPrint').onclick = print; $('bUndo').onclick = () => travel('undo', 'redo'); $('bRedo').onclick = () => travel('redo', 'undo');
 $('bImg').onclick = () => locked() || pick('image/*', async fs => { for (const f of fs) await addImage(f); }); $('bNight').onclick = () => $('bNight').classList.toggle('on', main.classList.toggle('night')); $('zoom').onclick = () => setScale(fitScale()); $$('[data-z]').forEach(b => b.onclick = () => setScale(scale * (b.dataset.z > 0 ? 1.2 : 1 / 1.2)));
 $('bSide').onclick = () => { if (!D) return; $('side').hidden = !$('side').hidden; $('bSide').dataset.off = $('side').hidden ? '1' : ''; };
@@ -493,7 +503,7 @@ addEventListener('pointermove', e => mouse = {x: e.clientX, y: e.clientY});
 const typing = t => t.closest?.('input,textarea,select,[contenteditable]');
 addEventListener('paste', e => { if (typing(e.target)) return; e.preventDefault(); const fs = [...e.clipboardData.files], im = fs.filter(isImg); if (fs.some(isPdf)) return openFiles(fs.filter(isPdf)); if (!im.length) return toast('剪贴板里没有图片'); if (!D) return openFiles(im); (async () => { for (const f of im) await addImage(f, mouse); })(); });
 addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); const fs = [...e.dataTransfer.files]; if (!fs.length) return; if (D && !fs.some(isPdf)) (async () => { for (const f of fs.filter(isImg)) await addImage(f, {x: e.clientX, y: e.clientY}); })(); else openFiles(fs); });
+addEventListener('drop', e => { e.preventDefault(); const fs = [...e.dataTransfer.files]; if (!fs.length) return; if (D && !fs.some(f => isPdf(f) || isDocx(f))) (async () => { for (const f of fs.filter(isImg)) await addImage(f, {x: e.clientX, y: e.clientY}); })(); else openFiles(fs); });
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return; const mod = IS_MAC ? e.metaKey : e.ctrlKey, k = e.key.toLowerCase(), t = typing(e.target);
   if (mod && {o: 1, s: 1, p: 1, f: 1, '=': 1, '+': 1, '-': 1, 0: 1}[k]) { e.preventDefault(); if (k === 'o') return open(); if (!D) return; ({s: save, p: print, f: openFind, '=': () => setScale(scale * 1.2), '+': () => setScale(scale * 1.2), '-': () => setScale(scale / 1.2), 0: () => setScale(fitScale())})[k](); return; }

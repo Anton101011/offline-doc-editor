@@ -37,7 +37,10 @@ input[type=text],input[type=number]{font:inherit;color:#f7f8f8;background:#08090
 #pages .page{overflow:visible}
 .sheet{position:absolute;left:0;top:0;transform-origin:0 0}
 .sheet>canvas{position:absolute;left:0;top:0;width:100%;height:100%}
-.night .sheet>canvas{filter:invert(.9) hue-rotate(180deg)}.night .page{background:#1a1a1a}
+.night .sheet>canvas,.night .docxPage{filter:invert(.9) hue-rotate(180deg)}
+.docxPage{position:absolute;left:0;top:0;transform-origin:0 0;transform:scale(calc(var(--scale-factor) * .75));background:#fff;color:#000}
+.docxPage>section{margin:0!important;box-shadow:none!important}
+#docxNote{position:sticky;left:0;top:-16px;z-index:5;margin:-16px 0 12px;padding:6px 12px;background:#191a1b;color:#8a8f98;font-size:12px;text-align:center}.night .page{background:#1a1a1a}
 .sheet .textLayer{opacity:1;z-index:auto}.sheet .annotationLayer{z-index:auto}
 .sheet .textLayer ::selection{background:rgba(60,110,255,.35)}
 .annotationLayer input,.annotationLayer textarea,.annotationLayer select{color-scheme:light;color:#000}

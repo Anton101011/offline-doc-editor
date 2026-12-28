@@ -41,7 +41,8 @@
     <div id="thumbs"></div><div id="outline" hidden></div>
   </div>
   <div id="main" tabindex="-1">
-    <div id="empty"><b>把 PDF 拖到这里，或点击选择</b><span>可同时打开多个；拖入图片会直接转成 PDF。文件只在本机处理，不会上传。</span></div>
+    <div id="docxNote" hidden>Word 预览是近似效果，存回 Word 后以 Word 里显示为准</div>
+    <div id="empty"><b>把 PDF 或 Word 拖到这里，或点击选择</b><span>可同时打开多个；拖入图片会直接转成 PDF。文件只在本机处理，不会上传。</span></div>
     <div id="pages"></div>
   </div>
 </div>
@@ -69,5 +70,8 @@
 <script type="text/plain" id="worker"><!--inline-b64:vendor/pdf.worker.min.js--></script>
 <script type="application/json" id="assets"><!--inline:vendor/assets.json--></script>
 <script><!--inline:src/app.js--></script>
+<script><!--inline:vendor/jszip.min.js--></script>
+<script><!--inline:vendor/docx-preview.min.js--></script>
+<script><!--inline:src/docx.js--></script>
 </body>
 </html>
